@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TD Analyzer — Tom DeMark (Sequential & Combo)</title>
+<script src="/lib.js"></script>
+<style>
+  :root{
+    --bg:#0e1117; --panel:#151b26; --panel2:#1b2230; --line:#222a38;
+    --txt:#d6dae3; --muted:#8a93a6; --accent:#4c8dff;
+    --buy:#26a69a; --sell:#ef5350; --buycd:#42a5f5; --sellcd:#ffb300;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:14px}
+  #app{display:flex;flex-direction:column;height:100vh}
+
+  /* ---- Barre du haut ---- */
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+    padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .brand{font-weight:700;letter-spacing:.3px;margin-right:6px;white-space:nowrap}
+  .brand span{color:var(--accent)}
+  input#ticker{background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+    border-radius:8px;padding:8px 12px;width:130px;font-size:15px;text-transform:uppercase;
+    letter-spacing:1px;font-weight:600}
+  input#ticker:focus{outline:none;border-color:var(--accent)}
+  button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+    border-radius:8px;padding:8px 12px;font-size:13px;transition:.12s}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .group{display:flex;gap:4px;background:var(--panel2);border:1px solid var(--line);
+    border-radius:8px;padding:3px}
+  .group button{border:none;background:transparent;padding:6px 10px;border-radius:6px}
+  .group button.active{background:var(--accent);color:#fff;font-weight:600}
+  .seg button.active.buyish{background:var(--buy)}
+  .seg button.active.combo{background:#7e57c2}
+  .spacer{flex:1}
+  .meta{display:flex;flex-direction:column;align-items:flex-end;line-height:1.2;min-width:0}
+  .meta .sym{font-weight:700;font-size:15px}
+  .meta .sub{color:var(--muted);font-size:12px}
+  .price{font-weight:700;font-size:16px}
+
+  /* ---- Corps ---- */
+  main{flex:1;display:flex;min-height:0}
+  #chartWrap{flex:1;position:relative;min-width:0}
+  #chart{position:absolute;inset:0}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:rgba(14,17,23,.6);font-size:15px;color:var(--muted);pointer-events:none;opacity:0;
+    transition:.15s}
+  #overlay.show{opacity:1}
+  #overlay.err{color:#ff8b8b}
+
+  aside{width:330px;flex-shrink:0;background:var(--panel);border-left:1px solid var(--line);
+    overflow-y:auto;padding:14px}
+  aside h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;
+    color:var(--muted);font-weight:600}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+    padding:10px 12px;margin-bottom:10px}
+  .card .big{font-size:14px;font-weight:600;margin-bottom:2px}
+  .interp{font-size:13px;color:var(--txt);line-height:1.45}
+  .sect{margin-top:16px}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  .pill{display:inline-block;padding:2px 7px;border-radius:6px;font-weight:600;font-size:11px;
+    white-space:nowrap}
+  .pill.buy{background:rgba(38,166,154,.18);color:#5fd0c4}
+  .pill.sell{background:rgba(239,83,80,.18);color:#ff9b99}
+  td.det{color:var(--muted)}
+  .empty{color:var(--muted);font-style:italic;padding:8px 2px}
+
+  .legend{font-size:12px;color:var(--muted);line-height:1.7}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;
+    vertical-align:middle}
+  .note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px}
+  @media(max-width:860px){
+    main{flex-direction:column}
+    aside{width:auto;border-left:none;border-top:1px solid var(--line);max-height:42vh}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">TD&nbsp;<span>Analyzer</span></div>
+    <input id="ticker" placeholder="TICKER" value="AAPL" autocomplete="off" spellcheck="false">
+    <button class="primary" id="go">Analyser</button>
+
+    <div class="group seg" id="method">
+      <button data-m="sequential" class="active buyish">TD Sequential</button>
+      <button data-m="combo">TD Combo</button>
+    </div>
+
+    <div class="group" id="tf"></div>
+
+    <div class="spacer"></div>
+    <div class="meta">
+      <div class="sym" id="mSym">—</div>
+      <div class="sub" id="mSub"></div>
+    </div>
+    <div class="price" id="mPrice"></div>
+  </header>
+
+  <main>
+    <div id="chartWrap">
+      <div id="chart"></div>
+      <div id="zoomctl" style="position:absolute;left:10px;top:10px;display:flex;gap:4px;z-index:5">
+        <button id="zin"  title="Zoom avant"    style="width:30px;height:30px;padding:0;font-size:18px;line-height:1">+</button>
+        <button id="zout" title="Zoom arrière"  style="width:30px;height:30px;padding:0;font-size:18px;line-height:1">−</button>
+        <button id="zfit" title="Tout afficher" style="width:38px;height:30px;padding:0;font-size:12px">Fit</button>
+      </div>
+      <div id="overlay" class="show">Entre un ticker puis clique sur « Analyser ».</div>
+    </div>
+
+    <aside>
+      <h3>Statut courant</h3>
+      <div class="card"><div class="big" id="stSetup">—</div>
+        <div class="big" id="stCd" style="color:var(--muted)">—</div></div>
+      <div class="card interp" id="stInterp">—</div>
+
+      <div class="sect">
+        <h3>Signaux récents</h3>
+        <table><thead><tr><th>Date</th><th>Signal</th></tr></thead>
+          <tbody id="evBody"><tr><td colspan="2" class="empty">—</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="sect">
+        <h3>Légende</h3>
+        <div class="legend">
+          <div><span class="dot" style="background:var(--buy)"></span>Buy Setup — 1→<b>9</b> (vert, sous la bougie)</div>
+          <div><span class="dot" style="background:var(--buycd)"></span>Buy Countdown — 1→<b>13</b> (bleu)</div>
+          <div><span class="dot" style="background:var(--sell)"></span>Sell Setup — 1→<b>9</b> (rouge, au-dessus)</div>
+          <div><span class="dot" style="background:var(--sellcd)"></span>Sell Countdown — 1→<b>13</b> (orange)</div>
+          <div style="margin-top:6px"><b>Historique</b> : une séquence n'est tracée <b>en entier</b> (1→9 ou 1→13) que si elle a été <b>complétée</b>.</div>
+          <div><b>En cours</b> : le comptage du moment (même non terminé), à droite.</div>
+          <div>▲ / ▼ = bougie finale 9 ou 13. &nbsp; – – TDST = support / résistance.</div>
+          <div style="margin-top:6px;color:var(--muted)">Zoom : molette ou boutons +/− (en haut à gauche) · clic-glisser = déplacer.</div>
+        </div>
+        <div class="note" id="methodNote"></div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+
+// ---- Périodes proposées ----
+const TIMEFRAMES = [
+  {label:"D · 2 ans",  range:"2y",  interval:"1d"},
+  {label:"W · 5 ans",  range:"5y",  interval:"1wk"},
+  {label:"D · 1 an",   range:"1y",  interval:"1d"},
+  {label:"D · 6 mois", range:"6mo", interval:"1d"},
+  {label:"W · 10 ans", range:"10y", interval:"1wk"},
+  {label:"M · Max",    range:"max", interval:"1mo"},
+];
+
+// ---- État ----
+const saved = JSON.parse(localStorage.getItem("td") || "{}");
+let state = {
+  ticker: saved.ticker || "AAPL",
+  method: saved.method || "sequential",
+  range:  saved.range  || "2y",
+  interval: saved.interval || "1d",
+};
+$("#ticker").value = state.ticker;
+
+// ---- Construction du chart ----
+const chart = LightweightCharts.createChart($("#chart"), {
+  layout:{ background:{color:"#0e1117"}, textColor:"#d6dae3" },
+  grid:{ vertLines:{color:"#1a212e"}, horzLines:{color:"#1a212e"} },
+  rightPriceScale:{ borderColor:"#2a3242" },
+  timeScale:{ borderColor:"#2a3242", rightOffset:6, minBarSpacing:0.3 },
+  crosshair:{ mode: LightweightCharts.CrosshairMode.Normal },
+  localization:{ locale:"fr-FR" },
+  handleScroll:{ mouseWheel:true, pressedMouseMove:true, horzTouchDrag:true, vertTouchDrag:true },
+  handleScale:{ axisPressedMouseMove:true, mouseWheel:true, pinch:true },
+  kineticScroll:{ mouse:true, touch:true },
+});
+const candleSeries = chart.addCandlestickSeries({
+  upColor:"#26a69a", downColor:"#ef5350",
+  borderUpColor:"#26a69a", borderDownColor:"#ef5350",
+  wickUpColor:"#8fcfc8", wickDownColor:"#f3a6a4",
+});
+const volSeries = chart.addHistogramSeries({ priceFormat:{type:"volume"}, priceScaleId:"vol" });
+chart.priceScale("vol").applyOptions({ scaleMargins:{ top:0.85, bottom:0 } });
+let priceLines = [];
+
+// Redimensionnement
+const ro = new ResizeObserver(() => {
+  const w = $("#chartWrap"); chart.resize(w.clientWidth, w.clientHeight);
+});
+ro.observe($("#chartWrap"));
+
+// ---- Contrôles ----
+const tf = $("#tf");
+TIMEFRAMES.forEach(t => {
+  const b = document.createElement("button");
+  b.textContent = t.label; b.dataset.range = t.range; b.dataset.interval = t.interval;
+  b.onclick = () => { state.range = t.range; state.interval = t.interval; sync(); analyze(); };
+  tf.appendChild(b);
+});
+$("#method").querySelectorAll("button").forEach(b => {
+  b.onclick = () => { state.method = b.dataset.m; sync(); analyze(); };
+});
+$("#go").onclick = analyze;
+$("#ticker").addEventListener("keydown", e => { if (e.key === "Enter") analyze(); });
+
+// ---- Zoom (la molette et le pincement fonctionnent aussi) ----
+let curRange = null;
+chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r) curRange = r; });
+function zoomBy(factor){
+  const ts = chart.timeScale();
+  const r = curRange || ts.getVisibleLogicalRange();
+  if(!r) return;
+  const mid = (r.from + r.to) / 2;
+  const half = ((r.to - r.from) / 2) * factor;
+  curRange = { from: mid - half, to: mid + half };
+  ts.setVisibleLogicalRange(curRange);
+}
+$("#zin").onclick  = () => zoomBy(0.6);
+$("#zout").onclick = () => zoomBy(1.7);
+$("#zfit").onclick = () => { curRange = null; chart.timeScale().fitContent(); };
+
+function sync(){
+  $("#method").querySelectorAll("button").forEach(b => {
+    const on = b.dataset.m === state.method;
+    b.classList.toggle("active", on);
+    b.classList.toggle("combo", on && state.method === "combo");
+  });
+  tf.querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active",
+      b.dataset.range === state.range && b.dataset.interval === state.interval);
+  });
+  $("#methodNote").textContent = state.method === "combo"
+    ? "TD Combo : countdown strict (bas plus bas, clôtures décroissantes)."
+    : "TD Sequential : countdown standard (clôture ≤ bas 2 bougies avant).";
+}
+
+function overlay(msg, isErr){
+  const o = $("#overlay");
+  o.textContent = msg || "";
+  o.classList.toggle("show", !!msg);
+  o.classList.toggle("err", !!isErr);
+}
+
+// ---- Appel API + rendu ----
+async function analyze(){
+  const ticker = $("#ticker").value.trim().toUpperCase();
+  if (!ticker){ overlay("Entre un ticker.", true); return; }
+  state.ticker = ticker;
+  localStorage.setItem("td", JSON.stringify(state));
+  overlay("Chargement de " + ticker + "…");
+
+  const q = new URLSearchParams({ ticker, range:state.range,
+    interval:state.interval, method:state.method });
+  try {
+    const r = await fetch("/api/analyze?" + q.toString());
+    const data = await r.json();
+    if (!r.ok || data.error){ overlay(data.error || "Erreur.", true); return; }
+    render(data);
+    overlay("");
+  } catch (e) {
+    overlay("Impossible de joindre le serveur local.", true);
+  }
+}
+
+function render(d){
+  // Bougies + volume
+  candleSeries.setData(d.candles.map(c => ({
+    time:c.time, open:c.open, high:c.high, low:c.low, close:c.close })));
+  volSeries.setData(d.candles.map(c => ({
+    time:c.time, value:c.volume,
+    color: c.close >= c.open ? "rgba(38,166,154,.35)" : "rgba(239,83,80,.35)" })));
+
+  // Chiffres TD
+  candleSeries.setMarkers(d.markers);
+
+  // Niveaux TDST
+  priceLines.forEach(pl => candleSeries.removePriceLine(pl));
+  priceLines = (d.priceLines || []).map(p => candleSeries.createPriceLine({
+    price:p.price, color:p.color, lineWidth:1,
+    lineStyle:LightweightCharts.LineStyle.Dashed, axisLabelVisible:true, title:p.title }));
+
+  chart.timeScale().fitContent();
+
+  // En-tête instrument
+  const m = d.meta || {};
+  $("#mSym").textContent = m.symbol || d.ticker;
+  $("#mSub").textContent = [m.exchange, m.type, (d.interval+" / "+d.range)]
+    .filter(Boolean).join(" · ");
+  $("#mPrice").textContent = (m.price != null)
+    ? Number(m.price).toLocaleString("fr-FR",{maximumFractionDigits:4}) + " " + (m.currency||"")
+    : "";
+
+  // Statut
+  $("#stSetup").textContent = d.status.setup;
+  $("#stCd").textContent = d.status.countdown;
+  $("#stInterp").textContent = d.status.interpretation;
+
+  // Signaux récents
+  const tb = $("#evBody");
+  if (!d.events.length){
+    tb.innerHTML = '<tr><td colspan="2" class="empty">Aucun signal complété sur la période.</td></tr>';
+  } else {
+    tb.innerHTML = d.events.map(e => `
+      <tr>
+        <td>${e.time}</td>
+        <td><span class="pill ${e.side}">${e.label}</span><br>
+            <span class="det">${e.detail}</span></td>
+      </tr>`).join("");
+  }
+}
+
+// ---- Démarrage ----
+sync();
+analyze();
+</script>
+</body>
+</html>

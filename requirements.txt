@@ -1,0 +1,2 @@
+# Aucune dépendance externe : l'application n'utilise que la bibliothèque
+# standard de Python. Ce fichier (vide) sert juste à l'hébergeur.
